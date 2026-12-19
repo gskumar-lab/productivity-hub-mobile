@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Centered inside 108x108 adaptive icon safe zone (22dp padding) -->
+    <group
+        android:translateX="22"
+        android:translateY="22">
+        <!-- Top-left square -->
+        <path
+            android:fillColor="#0E0E10"
+            android:pathData="M16,14 H28 A3,3 0 0 1 31,17 V29 A3,3 0 0 1 28,32 H16 A3,3 0 0 1 13,29 V17 A3,3 0 0 1 16,14 Z" />
+        <!-- Top-right square -->
+        <path
+            android:fillColor="#0E0E10"
+            android:fillAlpha="0.82"
+            android:pathData="M38,14 H50 A3,3 0 0 1 53,17 V29 A3,3 0 0 1 50,32 H38 A3,3 0 0 1 35,29 V17 A3,3 0 0 1 38,14 Z" />
+        <!-- Bottom-left square -->
+        <path
+            android:fillColor="#0E0E10"
+            android:fillAlpha="0.82"
+            android:pathData="M16,35 H28 A3,3 0 0 1 31,38 V50 A3,3 0 0 1 28,53 H16 A3,3 0 0 1 13,50 V38 A3,3 0 0 1 16,35 Z" />
+        <!-- Bottom-right checkmark -->
+        <path
+            android:pathData="M36,44 L41,49 L52,37"
+            android:strokeWidth="4.5"
+            android:strokeColor="#0E0E10"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

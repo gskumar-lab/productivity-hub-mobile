@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -32,6 +34,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -56,6 +60,7 @@ import com.productivityhub.mobile.reminders.ActiveReminder
 import com.productivityhub.mobile.sync.ConflictChoice
 import com.productivityhub.mobile.sync.GitSyncConfig
 import com.productivityhub.mobile.timers.ActiveTimerState
+import com.productivityhub.mobile.update.UpdateState
 import java.io.File
 
 sealed class AppDestination(val label: String, val icon: ImageVector) {
@@ -78,6 +83,9 @@ private enum class QuickCaptureKind(val label: String) {
 @Composable
 fun AppShell(
     enabledModules: Set<FeatureModule>,
+    snackbarHostState: SnackbarHostState,
+    quickCaptureNotifEnabled: Boolean,
+    updateState: UpdateState,
     sharedText: String?,
     onConsumeSharedText: () -> Unit,
     routineState: RoutineState,
@@ -94,6 +102,10 @@ fun AppShell(
     isSyncing: Boolean,
     conflictPaths: List<String>,
     onToggleModule: (FeatureModule, Boolean) -> Unit,
+    onToggleQuickCaptureNotif: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadAndInstallUpdate: (UpdateState.Available) -> Unit,
+    onInstallReadyApk: (UpdateState.ReadyToInstall) -> Unit,
     onResetDefaults: () -> Unit,
     onSaveGitConfig: (GitSyncConfig) -> Unit,
     onSyncNow: () -> Unit,
@@ -173,6 +185,7 @@ fun AppShell(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(current.label) },
@@ -285,11 +298,17 @@ fun AppShell(
             )
             AppDestination.Settings -> SettingsScreen(
                 enabledModules = enabledModules,
+                quickCaptureNotifEnabled = quickCaptureNotifEnabled,
+                updateState = updateState,
                 gitConfig = gitConfig,
                 syncStatus = syncStatus,
                 isSyncing = isSyncing,
                 conflictPaths = conflictPaths,
                 onToggleModule = onToggleModule,
+                onToggleQuickCaptureNotif = onToggleQuickCaptureNotif,
+                onCheckForUpdates = onCheckForUpdates,
+                onDownloadAndInstallUpdate = onDownloadAndInstallUpdate,
+                onInstallReadyApk = onInstallReadyApk,
                 onResetDefaults = onResetDefaults,
                 onSaveGitConfig = onSaveGitConfig,
                 onSyncNow = onSyncNow,
@@ -327,6 +346,8 @@ fun AppShell(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {

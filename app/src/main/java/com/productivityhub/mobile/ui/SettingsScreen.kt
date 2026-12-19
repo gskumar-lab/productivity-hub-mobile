@@ -12,6 +12,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -27,18 +28,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.productivityhub.mobile.BuildConfig
 import com.productivityhub.mobile.core.FeatureModule
 import com.productivityhub.mobile.sync.ConflictChoice
 import com.productivityhub.mobile.sync.GitSyncConfig
+import com.productivityhub.mobile.update.UpdateState
 
 @Composable
 fun SettingsScreen(
     enabledModules: Set<FeatureModule>,
+    quickCaptureNotifEnabled: Boolean,
+    updateState: UpdateState,
     gitConfig: GitSyncConfig,
     syncStatus: String,
     isSyncing: Boolean,
     conflictPaths: List<String>,
     onToggleModule: (FeatureModule, Boolean) -> Unit,
+    onToggleQuickCaptureNotif: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadAndInstallUpdate: (UpdateState.Available) -> Unit,
+    onInstallReadyApk: (UpdateState.ReadyToInstall) -> Unit,
     onResetDefaults: () -> Unit,
     onSaveGitConfig: (GitSyncConfig) -> Unit,
     onSyncNow: () -> Unit,
@@ -131,6 +140,121 @@ fun SettingsScreen(
                         checked = checked,
                         onCheckedChange = { onToggleModule(module, it) },
                     )
+                }
+            }
+        }
+
+        item {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            Text("Notifications", style = MaterialTheme.typography.headlineSmall)
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                    ) {
+                        Text("Persistent Quick Capture", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Keep a notification with inline + Note, + Task, and next habit actions.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = quickCaptureNotifEnabled,
+                        onCheckedChange = onToggleQuickCaptureNotif,
+                    )
+                }
+            }
+        }
+
+        item {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            Text("App Updates", style = MaterialTheme.typography.headlineSmall)
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Installed version: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    when (updateState) {
+                        is UpdateState.Idle -> Text(
+                            "Tap Check for Updates to fetch the latest GitHub release.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        is UpdateState.Checking -> {
+                            Text("Checking GitHub Releases...", style = MaterialTheme.typography.bodySmall)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        is UpdateState.UpToDate -> Text(
+                            "You are on the latest version (v${updateState.currentVersion}).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        is UpdateState.Available -> {
+                            Text(
+                                "Update available: v${updateState.latestVersion}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            if (updateState.releaseNotes.isNotEmpty()) {
+                                Text(
+                                    updateState.releaseNotes.take(240),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Button(onClick = { onDownloadAndInstallUpdate(updateState) }) {
+                                Text("Download & Install v${updateState.latestVersion}")
+                            }
+                        }
+                        is UpdateState.Downloading -> {
+                            Text(
+                                "Downloading v${updateState.latestVersion} (${updateState.progressPercent}%)...",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            LinearProgressIndicator(
+                                progress = { updateState.progressPercent / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        is UpdateState.ReadyToInstall -> {
+                            Text(
+                                "v${updateState.latestVersion} ready to install.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Button(onClick = { onInstallReadyApk(updateState) }) {
+                                Text("Install Now")
+                            }
+                        }
+                        is UpdateState.Error -> Text(
+                            "Error: ${updateState.message}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (updateState !is UpdateState.Checking && updateState !is UpdateState.Downloading) {
+                        OutlinedButton(onClick = onCheckForUpdates) {
+                            Text("Check for Updates")
+                        }
+                    }
                 }
             }
         }

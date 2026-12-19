@@ -4,6 +4,16 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val appVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+val appVersionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0"
+
+val ksPath = System.getenv("SIGNING_KEYSTORE_PATH")
+val ksPass = System.getenv("SIGNING_KEYSTORE_PASSWORD")
+val ksAlias = System.getenv("SIGNING_KEY_ALIAS")
+val ksKeyPass = System.getenv("SIGNING_KEY_PASSWORD")
+val hasCustomSigning = !ksPath.isNullOrBlank() && !ksPass.isNullOrBlank() &&
+    !ksAlias.isNullOrBlank() && !ksKeyPass.isNullOrBlank() && file(ksPath).exists()
+
 android {
     namespace = "com.productivityhub.mobile"
     compileSdk = 35
@@ -12,14 +22,33 @@ android {
         applicationId = "com.productivityhub.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasCustomSigning) {
+            create("shared") {
+                storeFile = file(ksPath!!)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasCustomSigning) {
+                signingConfig = signingConfigs.getByName("shared")
+            }
+        }
         release {
+            if (hasCustomSigning) {
+                signingConfig = signingConfigs.getByName("shared")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -37,6 +66,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

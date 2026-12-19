@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -26,6 +27,7 @@ import com.productivityhub.mobile.data.SuitePaths
 import com.productivityhub.mobile.data.TasksRepository
 import com.productivityhub.mobile.data.TimersRepository
 import com.productivityhub.mobile.notifications.NotificationChannels
+import com.productivityhub.mobile.notifications.QuickCaptureNotification
 import com.productivityhub.mobile.reminders.ReminderScheduler
 import com.productivityhub.mobile.sync.ConflictChoice
 import com.productivityhub.mobile.sync.GitCredentialsStore
@@ -35,6 +37,8 @@ import com.productivityhub.mobile.sync.SyncResult
 import com.productivityhub.mobile.timers.TimerForegroundService
 import com.productivityhub.mobile.ui.AppShell
 import com.productivityhub.mobile.ui.theme.ProductivityHubTheme
+import com.productivityhub.mobile.update.AppUpdater
+import com.productivityhub.mobile.update.UpdateState
 import com.productivityhub.mobile.widget.ProductivityWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -80,10 +84,24 @@ class MainActivity : ComponentActivity() {
             }
             var isSyncing by remember { mutableStateOf(false) }
             var conflictPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+            var quickCaptureNotifEnabled by remember {
+                mutableStateOf(QuickCaptureNotification.isEnabled(applicationContext))
+            }
+            var updateState by remember {
+                mutableStateOf<UpdateState>(UpdateState.Idle(BuildConfig.VERSION_NAME))
+            }
+            val snackbarHostState = remember { SnackbarHostState() }
             val sharedText by sharedTextState
 
-            LaunchedEffect(refreshTick, enabledModules) {
+            fun showToast(msg: String) {
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            }
+
+            LaunchedEffect(refreshTick, enabledModules, quickCaptureNotifEnabled) {
                 ProductivityWidgetProvider.refreshAll(applicationContext)
+                if (quickCaptureNotifEnabled) {
+                    QuickCaptureNotification.refresh(applicationContext)
+                }
             }
 
             val routineState = remember(refreshTick) { routineRepo.loadState() }
@@ -122,6 +140,9 @@ class MainActivity : ComponentActivity() {
             ProductivityHubTheme {
                 AppShell(
                     enabledModules = enabledModules,
+                    snackbarHostState = snackbarHostState,
+                    quickCaptureNotifEnabled = quickCaptureNotifEnabled,
+                    updateState = updateState,
                     sharedText = sharedText,
                     onConsumeSharedText = { sharedTextState.value = null },
                     routineState = routineState,
@@ -164,6 +185,41 @@ class MainActivity : ComponentActivity() {
                     },
                     onResetDefaults = {
                         scope.launch { prefs.resetDefaults() }
+                    },
+                    onToggleQuickCaptureNotif = { enabled ->
+                        quickCaptureNotifEnabled = enabled
+                        QuickCaptureNotification.setEnabled(applicationContext, enabled)
+                        showToast(if (enabled) "Quick Capture notification enabled" else "Quick Capture notification hidden")
+                    },
+                    onCheckForUpdates = {
+                        updateState = UpdateState.Checking
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME)
+                            }
+                            updateState = result
+                        }
+                    },
+                    onDownloadAndInstallUpdate = { available ->
+                        updateState = UpdateState.Downloading(available.latestVersion, 0)
+                        scope.launch {
+                            val downloaded = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    AppUpdater.downloadApk(applicationContext, available.downloadUrl) { pct ->
+                                        updateState = UpdateState.Downloading(available.latestVersion, pct)
+                                    }
+                                }
+                            }
+                            downloaded.onSuccess { file ->
+                                updateState = UpdateState.ReadyToInstall(available.latestVersion, file)
+                                AppUpdater.launchInstaller(applicationContext, file)
+                            }.onFailure { err ->
+                                updateState = UpdateState.Error(err.message ?: "Download failed")
+                            }
+                        }
+                    },
+                    onInstallReadyApk = { ready ->
+                        AppUpdater.launchInstaller(applicationContext, ready.apkFile)
                     },
                     onSaveGitConfig = { newConfig ->
                         credsStore.save(newConfig)
