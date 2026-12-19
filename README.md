@@ -1,22 +1,50 @@
 # Productivity Hub Mobile (Android)
 
-An Android companion port of [Productivity Hub](https://github.com/gskumar-lab/productivity-hub) built with **Kotlin**, **Jetpack Compose**, **Material 3**, and **JGit**.
+Your all-in-one personal productivity app for Android—**Notes, Daily Habits, Tasks, Checklists, Timers, and Reminders**—synced with [Productivity Hub](https://github.com/gskumar-lab/productivity-hub) on Linux using your own Git repository.
 
-It uses the exact same plain-text and Markdown `data/` format (`notes/`, `quick-notes.txt`, `routine/`, `Todo/todo.txt`, `Todo/checklists/`, `timers/`, `reminders/`) so your Linux desktop and Android phone stay in sync over Git.
+---
 
-## Features
-- **Modular Feature Toggles (`Settings → Modules`):** Enable or disable any module (`Notes`, `Routine`, `Tasks & Checklists`, `Timers & Pomodoro`, `Reminders`, `Git Sync`) at any time. Disabling a module hides its UI and stops its background work without deleting any data.
-- **Overview Dashboard & Quick Capture (`+`):** At-a-glance summary for enabled modules plus a Quick Capture sheet (also triggered via Android's **Share** menu).
-- **Tasks & Checklists:** `todo.txt` parser with `(A)–(F)` priorities, `+projects`, `@contexts`, `due:`, `rec:` recurrence, `done.txt` archiving, and checklists export.
-- **Routine:** Daily habits (`@Daily`, `@Weekday`, `@Weekend`, `@Mon–@Sun`), rollover, Done/Skip/Undo, and one-tap Pomodoro launch.
-- **Notes:** Markdown vault with `#tag` search, Edit/Preview toggle, and timestamped Quick Notes.
-- **Timers & Reminders:** `ForegroundService` countdown/Pomodoro notifications and `AlarmManager` reminders with **Snooze 10m** / **Dismiss** actions and `BOOT_COMPLETED` restore.
-- **Git Sync:** Pure-JVM sync via JGit over HTTPS + PAT (stored in `EncryptedSharedPreferences`), `WorkManager` periodic sync, and `Keep Local` / `Use Remote` / `Abort` conflict resolution. See [DATA_SPEC.md](DATA_SPEC.md) for the full desktop–mobile storage contract.
-- **Home Screen Widget:** Shows today's Routine progress and pending Tasks count for enabled modules.
+## 1. Download & Install on Android (No Coding Needed)
 
-## Building
+1. Open the **[Releases](https://github.com/gskumar-lab/productivity-hub-mobile/releases)** page on your phone.
+2. Under the latest release (e.g. `v0.1.0`), tap **`productivity-hub-mobile-v0.1.0.apk`** (or `app-debug.apk`) to download it.
+3. Tap the downloaded `.apk` file to install it.
+   - *First time installing an APK?* Android will ask you to allow **"Install unknown apps"** for your browser or file manager—tap **Settings → Allow**, then go back and tap **Install**.
+4. Open **Productivity Hub** from your app drawer and allow notifications when prompted (needed for Timers and Reminders).
 
-Requires **Android Studio** (or Android SDK 35 + JDK 17–21 + Gradle):
+---
 
-1. Open `/home/gskumar/Work/productivity-hub-mobile` in Android Studio, or run `./gradlew assembleDebug` once Gradle wrapper / Android SDK is configured.
-2. Run unit tests with `./gradlew testDebugUnitTest`.
+## 2. First-Time Setup
+
+### Turn Off Features You Don't Need
+Don't want Timers or Habits on your phone?
+- Tap the **Settings (gear icon)** → **Modules**.
+- Toggle any feature (**Notes**, **Routine**, **Tasks & Checklists**, **Timers & Pomodoro**, **Reminders**, **Git Sync**) on or off.
+- Turning a module off only hides it and pauses its notifications/alarms—**it never deletes your data**.
+
+### Sync With Your Linux Desktop (Optional)
+If you want your tasks, notes, and routines to stay synced with your computer:
+1. Create a **private GitHub repository** (or use the same one you already use on Linux desktop).
+2. Create a GitHub **Personal Access Token (PAT)**:
+   - Go to **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens** (or Tokens classic).
+   - Grant **Read and Write** access to **Contents** for your data repo and copy the token.
+3. In the Android app, open **Settings → Git Sync**:
+   - **Remote HTTPS URL:** `https://github.com/<your-username>/<your-data-repo>.git`
+   - **Branch:** `main`
+   - **Username:** `<your-username>`
+   - **Personal Access Token (PAT):** paste your token
+   - Tap **Save**, then **Sync Now**.
+
+---
+
+## 3. Daily Use Tips
+- **Fast Capture (`+` button):** Tap the **`+`** button at the bottom right to save a **Quick Note**, **Task**, or **Reminder** in seconds.
+- **Share from Any App:** Select text or a link in your browser → tap **Share** → pick **Productivity Hub** to save it straight to your Quick Notes, Tasks, or Reminders.
+- **Home Screen Widget:** Long-press your home screen → **Widgets** → add **Productivity Hub** to see your daily Routine and pending Tasks at a glance.
+
+---
+
+## For Developers (Building from Source)
+- Data layout compatibility spec: [DATA_SPEC.md](DATA_SPEC.md)
+- GitHub Actions CI automatically runs unit tests (`testDebugUnitTest`) and builds the APK (`assembleDebug`) on every push to `main` and publishes releases on `v*` tags.
+- To build locally in **Android Studio**, open this folder and run `./gradlew assembleDebug` (or `gradle assembleDebug` with Android SDK 35 + JDK 17).
