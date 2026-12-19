@@ -1,9 +1,15 @@
 package com.productivityhub.mobile
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,16 +35,26 @@ import com.productivityhub.mobile.sync.SyncResult
 import com.productivityhub.mobile.timers.TimerForegroundService
 import com.productivityhub.mobile.ui.AppShell
 import com.productivityhub.mobile.ui.theme.ProductivityHubTheme
+import com.productivityhub.mobile.widget.ProductivityWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+
+    private var sharedTextState = mutableStateOf<String?>(null)
+
+    private val requestNotificationsPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Best-effort; user can still use the app without notifications */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         NotificationChannels.ensureAll(applicationContext)
+        requestNotificationPermissionIfNeeded()
+        handleShareIntent(intent)
 
         setContent {
             val prefs = remember { FeaturePreferences(applicationContext) }
@@ -64,6 +80,11 @@ class MainActivity : ComponentActivity() {
             }
             var isSyncing by remember { mutableStateOf(false) }
             var conflictPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+            val sharedText by sharedTextState
+
+            LaunchedEffect(refreshTick, enabledModules) {
+                ProductivityWidgetProvider.refreshAll(applicationContext)
+            }
 
             val routineState = remember(refreshTick) { routineRepo.loadState() }
             val tasks = remember(refreshTick) { tasksRepo.loadTasks() }
@@ -101,6 +122,8 @@ class MainActivity : ComponentActivity() {
             ProductivityHubTheme {
                 AppShell(
                     enabledModules = enabledModules,
+                    sharedText = sharedText,
+                    onConsumeSharedText = { sharedTextState.value = null },
                     routineState = routineState,
                     tasks = tasks,
                     checklists = checklists,
@@ -240,6 +263,28 @@ class MainActivity : ComponentActivity() {
                         refreshTick++
                     },
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!text.isNullOrEmpty()) {
+                sharedTextState.value = text
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestNotificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }

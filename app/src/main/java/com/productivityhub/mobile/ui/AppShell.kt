@@ -78,6 +78,8 @@ private enum class QuickCaptureKind(val label: String) {
 @Composable
 fun AppShell(
     enabledModules: Set<FeatureModule>,
+    sharedText: String?,
+    onConsumeSharedText: () -> Unit,
     routineState: RoutineState,
     tasks: List<TodoItem>,
     checklists: List<File>,
@@ -135,6 +137,15 @@ fun AppShell(
     var current by remember { mutableStateOf<AppDestination>(AppDestination.Overview) }
     var overflowExpanded by remember { mutableStateOf(false) }
     var showQuickCapture by remember { mutableStateOf(false) }
+    var prefillCaptureText by remember { mutableStateOf("") }
+
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) {
+            prefillCaptureText = sharedText
+            showQuickCapture = true
+            onConsumeSharedText()
+        }
+    }
 
     LaunchedEffect(activeDestinations) {
         if (current !in activeDestinations) {
@@ -307,9 +318,12 @@ fun AppShell(
 
     if (showQuickCapture && captureKinds.isNotEmpty()) {
         var selectedKind by remember(captureKinds) { mutableStateOf(captureKinds.first()) }
-        var text by remember { mutableStateOf("") }
+        var text by remember(prefillCaptureText) { mutableStateOf(prefillCaptureText) }
         var reminderTime by remember { mutableStateOf("15m") }
-        ModalBottomSheet(onDismissRequest = { showQuickCapture = false }) {
+        ModalBottomSheet(onDismissRequest = {
+            showQuickCapture = false
+            prefillCaptureText = ""
+        }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -359,6 +373,7 @@ fun AppShell(
                             QuickCaptureKind.REMINDER -> onScheduleReminder(text, reminderTime)
                         }
                         text = ""
+                        prefillCaptureText = ""
                         showQuickCapture = false
                     },
                     modifier = Modifier.fillMaxWidth(),
