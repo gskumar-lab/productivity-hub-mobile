@@ -14,14 +14,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.productivityhub.mobile.core.FeatureModule
 import com.productivityhub.mobile.core.FeaturePreferences
 import com.productivityhub.mobile.data.NotesRepository
+import com.productivityhub.mobile.data.RemindersRepository
 import com.productivityhub.mobile.data.RoutineRepository
 import com.productivityhub.mobile.data.SuitePaths
 import com.productivityhub.mobile.data.TasksRepository
+import com.productivityhub.mobile.data.TimersRepository
+import com.productivityhub.mobile.notifications.NotificationChannels
+import com.productivityhub.mobile.reminders.ReminderScheduler
 import com.productivityhub.mobile.sync.ConflictChoice
 import com.productivityhub.mobile.sync.GitCredentialsStore
 import com.productivityhub.mobile.sync.GitSyncManager
 import com.productivityhub.mobile.sync.GitSyncScheduler
 import com.productivityhub.mobile.sync.SyncResult
+import com.productivityhub.mobile.timers.TimerForegroundService
 import com.productivityhub.mobile.ui.AppShell
 import com.productivityhub.mobile.ui.theme.ProductivityHubTheme
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +38,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        NotificationChannels.ensureAll(applicationContext)
 
         setContent {
             val prefs = remember { FeaturePreferences(applicationContext) }
@@ -40,6 +46,8 @@ class MainActivity : ComponentActivity() {
             val tasksRepo = remember { TasksRepository(paths) }
             val routineRepo = remember { RoutineRepository(paths) }
             val notesRepo = remember { NotesRepository(paths) }
+            val timersRepo = remember { TimersRepository(paths) }
+            val remindersRepo = remember { RemindersRepository(paths) }
             val credsStore = remember { GitCredentialsStore(applicationContext) }
             val syncManager = remember { GitSyncManager(paths) }
 
@@ -47,6 +55,7 @@ class MainActivity : ComponentActivity() {
             val enabledModules by prefs.enabledModules.collectAsStateWithLifecycle(
                 initialValue = FeatureModule.entries.toSet()
             )
+            val activeTimer by TimerForegroundService.state.collectAsStateWithLifecycle()
 
             var refreshTick by remember { mutableIntStateOf(0) }
             var gitConfig by remember { mutableStateOf(credsStore.load()) }
@@ -61,6 +70,9 @@ class MainActivity : ComponentActivity() {
             val checklists = remember(refreshTick) { tasksRepo.listChecklists() }
             val quickNotes = remember(refreshTick) { notesRepo.loadQuickNotes() }
             val notes = remember(refreshTick) { notesRepo.listNotes() }
+            val timerPresets = remember(refreshTick) { timersRepo.loadPresets() }
+            val activeReminders = remember(refreshTick) { ReminderScheduler.loadActive(applicationContext) }
+            val reminderHistory = remember(refreshTick) { remindersRepo.loadHistory() }
 
             fun triggerSync() {
                 if (isSyncing || FeatureModule.GIT_SYNC !in enabledModules) return
@@ -94,6 +106,10 @@ class MainActivity : ComponentActivity() {
                     checklists = checklists,
                     quickNotes = quickNotes,
                     notes = notes,
+                    activeTimer = activeTimer,
+                    timerPresets = timerPresets,
+                    activeReminders = activeReminders,
+                    reminderHistory = reminderHistory,
                     gitConfig = gitConfig,
                     syncStatus = syncStatus,
                     isSyncing = isSyncing,
@@ -101,12 +117,25 @@ class MainActivity : ComponentActivity() {
                     onToggleModule = { module, enabled ->
                         scope.launch {
                             prefs.setEnabled(module, enabled)
-                            if (module == FeatureModule.GIT_SYNC) {
-                                if (enabled && gitConfig.isConfigured) {
-                                    GitSyncScheduler.schedule(applicationContext, gitConfig.intervalMinutes)
-                                } else {
-                                    GitSyncScheduler.cancel(applicationContext)
+                            when (module) {
+                                FeatureModule.GIT_SYNC -> {
+                                    if (enabled && gitConfig.isConfigured) {
+                                        GitSyncScheduler.schedule(applicationContext, gitConfig.intervalMinutes)
+                                    } else {
+                                        GitSyncScheduler.cancel(applicationContext)
+                                    }
                                 }
+                                FeatureModule.TIMERS -> {
+                                    if (!enabled) TimerForegroundService.stopAll(applicationContext)
+                                }
+                                FeatureModule.REMINDERS -> {
+                                    if (enabled) {
+                                        ReminderScheduler.rescheduleAll(applicationContext)
+                                    } else {
+                                        ReminderScheduler.cancelAllAlarms(applicationContext)
+                                    }
+                                }
+                                else -> Unit
                             }
                         }
                     },
@@ -193,6 +222,23 @@ class MainActivity : ComponentActivity() {
                         refreshTick++
                     },
                     onSearchNotes = { notesRepo.searchNotes(it) },
+                    onStartCountdown = { label, secs ->
+                        TimerForegroundService.startCountdown(applicationContext, label, secs)
+                    },
+                    onStartPomodoro = { label ->
+                        TimerForegroundService.startPomodoro(applicationContext, label)
+                    },
+                    onToggleTimerPause = { TimerForegroundService.togglePauseResume(applicationContext) },
+                    onExtendTimer = { TimerForegroundService.extend(applicationContext, it) },
+                    onStopTimer = { TimerForegroundService.stopAll(applicationContext) },
+                    onScheduleReminder = { msg, expr ->
+                        ReminderScheduler.schedule(applicationContext, msg, expr)
+                        refreshTick++
+                    },
+                    onCancelReminder = { id ->
+                        ReminderScheduler.remove(applicationContext, id)
+                        refreshTick++
+                    },
                 )
             }
         }

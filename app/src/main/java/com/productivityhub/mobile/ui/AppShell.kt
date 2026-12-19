@@ -48,10 +48,14 @@ import com.productivityhub.mobile.core.FeatureModule
 import com.productivityhub.mobile.data.ChecklistItem
 import com.productivityhub.mobile.data.NoteEntry
 import com.productivityhub.mobile.data.QuickNoteEntry
+import com.productivityhub.mobile.data.ReminderHistoryEntry
 import com.productivityhub.mobile.data.RoutineState
+import com.productivityhub.mobile.data.TimerPreset
 import com.productivityhub.mobile.data.TodoItem
+import com.productivityhub.mobile.reminders.ActiveReminder
 import com.productivityhub.mobile.sync.ConflictChoice
 import com.productivityhub.mobile.sync.GitSyncConfig
+import com.productivityhub.mobile.timers.ActiveTimerState
 import java.io.File
 
 sealed class AppDestination(val label: String, val icon: ImageVector) {
@@ -67,6 +71,7 @@ sealed class AppDestination(val label: String, val icon: ImageVector) {
 private enum class QuickCaptureKind(val label: String) {
     QUICK_NOTE("Quick Note"),
     TASK("Task"),
+    REMINDER("Reminder"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,6 +83,10 @@ fun AppShell(
     checklists: List<File>,
     quickNotes: List<QuickNoteEntry>,
     notes: List<NoteEntry>,
+    activeTimer: ActiveTimerState,
+    timerPresets: List<TimerPreset>,
+    activeReminders: List<ActiveReminder>,
+    reminderHistory: List<ReminderHistoryEntry>,
     gitConfig: GitSyncConfig,
     syncStatus: String,
     isSyncing: Boolean,
@@ -103,6 +112,13 @@ fun AppShell(
     readNote: (String) -> String,
     onSaveNote: (String, String) -> Unit,
     onSearchNotes: (String) -> List<NoteEntry>,
+    onStartCountdown: (String, Int) -> Unit,
+    onStartPomodoro: (String) -> Unit,
+    onToggleTimerPause: () -> Unit,
+    onExtendTimer: (Int) -> Unit,
+    onStopTimer: () -> Unit,
+    onScheduleReminder: (String, String) -> Unit,
+    onCancelReminder: (Int) -> Unit,
 ) {
     val activeDestinations = remember(enabledModules) {
         buildList {
@@ -141,6 +157,7 @@ fun AppShell(
         buildList {
             if (FeatureModule.NOTES in enabledModules) add(QuickCaptureKind.QUICK_NOTE)
             if (FeatureModule.TASKS in enabledModules) add(QuickCaptureKind.TASK)
+            if (FeatureModule.REMINDERS in enabledModules) add(QuickCaptureKind.REMINDER)
         }
     }
 
@@ -240,7 +257,10 @@ fun AppShell(
                 onMarkSkipped = onMarkHabitSkipped,
                 onUndoDone = onUndoHabitDone,
                 onUndoSkipped = onUndoHabitSkipped,
-                onStartPomodoro = { current = AppDestination.Timers },
+                onStartPomodoro = { task ->
+                    onStartPomodoro(task)
+                    current = AppDestination.Timers
+                },
                 modifier = contentModifier,
             )
             AppDestination.Notes -> NotesScreen(
@@ -265,9 +285,21 @@ fun AppShell(
                 onResolveConflict = onResolveConflict,
                 modifier = contentModifier,
             )
-            AppDestination.Timers, AppDestination.Reminders -> ModulePlaceholderScreen(
-                title = current.label,
-                subtitle = "Coming in Phase 4 (ForegroundService & AlarmManager)",
+            AppDestination.Timers -> TimersScreen(
+                activeTimer = activeTimer,
+                presets = timerPresets,
+                onStartCountdown = onStartCountdown,
+                onStartPomodoro = onStartPomodoro,
+                onTogglePauseResume = onToggleTimerPause,
+                onExtend = onExtendTimer,
+                onStop = onStopTimer,
+                modifier = contentModifier,
+            )
+            AppDestination.Reminders -> RemindersScreen(
+                activeReminders = activeReminders,
+                history = reminderHistory,
+                onSchedule = onScheduleReminder,
+                onCancel = onCancelReminder,
                 modifier = contentModifier,
             )
         }
@@ -276,6 +308,7 @@ fun AppShell(
     if (showQuickCapture && captureKinds.isNotEmpty()) {
         var selectedKind by remember(captureKinds) { mutableStateOf(captureKinds.first()) }
         var text by remember { mutableStateOf("") }
+        var reminderTime by remember { mutableStateOf("15m") }
         ModalBottomSheet(onDismissRequest = { showQuickCapture = false }) {
             Column(
                 modifier = Modifier
@@ -298,21 +331,32 @@ fun AppShell(
                     onValueChange = { text = it },
                     placeholder = {
                         Text(
-                            if (selectedKind == QuickCaptureKind.QUICK_NOTE) {
-                                "Write a quick note..."
-                            } else {
-                                "(A) Task +project @context due:YYYY-MM-DD"
+                            when (selectedKind) {
+                                QuickCaptureKind.QUICK_NOTE -> "Write a quick note..."
+                                QuickCaptureKind.TASK -> "(A) Task +project @context due:YYYY-MM-DD"
+                                QuickCaptureKind.REMINDER -> "Reminder message..."
                             }
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (selectedKind == QuickCaptureKind.REMINDER) {
+                    OutlinedTextField(
+                        value = reminderTime,
+                        onValueChange = { reminderTime = it },
+                        label = { Text("When (e.g. 15m, 14:30, daily 09:00)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Button(
-                    enabled = text.isNotBlank(),
+                    enabled = text.isNotBlank() &&
+                        (selectedKind != QuickCaptureKind.REMINDER || reminderTime.isNotBlank()),
                     onClick = {
                         when (selectedKind) {
                             QuickCaptureKind.QUICK_NOTE -> onAddQuickNote(text)
                             QuickCaptureKind.TASK -> onAddTask(text)
+                            QuickCaptureKind.REMINDER -> onScheduleReminder(text, reminderTime)
                         }
                         text = ""
                         showQuickCapture = false
