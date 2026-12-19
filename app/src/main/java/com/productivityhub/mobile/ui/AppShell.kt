@@ -208,13 +208,13 @@ fun AppShell(
                     )
                 }
                 if (overflowDestinations.isNotEmpty()) {
+                    NavigationBarItem(
+                        selected = current in overflowDestinations,
+                        onClick = { overflowExpanded = true },
+                        icon = { Icon(Icons.Default.MoreHoriz, contentDescription = "More") },
+                        label = { Text("More") },
+                    )
                     Box {
-                        NavigationBarItem(
-                            selected = current in overflowDestinations,
-                            onClick = { overflowExpanded = true },
-                            icon = { Icon(Icons.Default.MoreHoriz, contentDescription = "More") },
-                            label = { Text("More") },
-                        )
                         DropdownMenu(
                             expanded = overflowExpanded,
                             onDismissRequest = { overflowExpanded = false },
