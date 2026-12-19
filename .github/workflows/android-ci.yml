@@ -49,6 +49,10 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           APK_NAME="productivity-hub-mobile-${TAG}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
-          gh release create "${TAG}" "${APK_NAME}" \
-            --title "Productivity Hub Mobile ${TAG}" \
-            --generate-notes
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_NAME}" --clobber
+          else
+            gh release create "${TAG}" "${APK_NAME}" \
+              --title "Productivity Hub Mobile ${TAG}" \
+              --generate-notes
+          fi
