@@ -5,16 +5,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.productivityhub.mobile.core.FeatureModule
 import com.productivityhub.mobile.core.FeaturePreferences
+import com.productivityhub.mobile.data.NotesRepository
+import com.productivityhub.mobile.data.RoutineRepository
+import com.productivityhub.mobile.data.SuitePaths
+import com.productivityhub.mobile.data.TasksRepository
+import com.productivityhub.mobile.sync.ConflictChoice
 import com.productivityhub.mobile.sync.GitCredentialsStore
+import com.productivityhub.mobile.sync.GitSyncManager
 import com.productivityhub.mobile.sync.GitSyncScheduler
+import com.productivityhub.mobile.sync.SyncResult
 import com.productivityhub.mobile.ui.AppShell
 import com.productivityhub.mobile.ui.theme.ProductivityHubTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,23 +36,74 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val prefs = remember { FeaturePreferences(applicationContext) }
+            val paths = remember { SuitePaths(File(applicationContext.filesDir, "suite")) }
+            val tasksRepo = remember { TasksRepository(paths) }
+            val routineRepo = remember { RoutineRepository(paths) }
+            val notesRepo = remember { NotesRepository(paths) }
+            val credsStore = remember { GitCredentialsStore(applicationContext) }
+            val syncManager = remember { GitSyncManager(paths) }
+
             val scope = rememberCoroutineScope()
             val enabledModules by prefs.enabledModules.collectAsStateWithLifecycle(
                 initialValue = FeatureModule.entries.toSet()
             )
 
+            var refreshTick by remember { mutableIntStateOf(0) }
+            var gitConfig by remember { mutableStateOf(credsStore.load()) }
+            var syncStatus by remember {
+                mutableStateOf(if (gitConfig.isConfigured) "Ready" else "Not configured")
+            }
+            var isSyncing by remember { mutableStateOf(false) }
+            var conflictPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+
+            val routineState = remember(refreshTick) { routineRepo.loadState() }
+            val tasks = remember(refreshTick) { tasksRepo.loadTasks() }
+            val checklists = remember(refreshTick) { tasksRepo.listChecklists() }
+            val quickNotes = remember(refreshTick) { notesRepo.loadQuickNotes() }
+            val notes = remember(refreshTick) { notesRepo.listNotes() }
+
+            fun triggerSync() {
+                if (isSyncing || FeatureModule.GIT_SYNC !in enabledModules) return
+                isSyncing = true
+                syncStatus = "Syncing..."
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) { syncManager.sync(gitConfig) }
+                    isSyncing = false
+                    when (result) {
+                        is SyncResult.Success -> {
+                            syncStatus = result.message
+                            conflictPaths = emptyList()
+                            refreshTick++
+                        }
+                        is SyncResult.Conflict -> {
+                            syncStatus = "Conflict detected"
+                            conflictPaths = result.paths
+                        }
+                        is SyncResult.Offline -> syncStatus = "Offline: ${result.message}"
+                        is SyncResult.NeedsConfig -> syncStatus = "Configure Git remote in Settings"
+                        is SyncResult.Error -> syncStatus = "Error: ${result.message}"
+                    }
+                }
+            }
+
             ProductivityHubTheme {
                 AppShell(
                     enabledModules = enabledModules,
+                    routineState = routineState,
+                    tasks = tasks,
+                    checklists = checklists,
+                    quickNotes = quickNotes,
+                    notes = notes,
+                    gitConfig = gitConfig,
+                    syncStatus = syncStatus,
+                    isSyncing = isSyncing,
+                    conflictPaths = conflictPaths,
                     onToggleModule = { module, enabled ->
                         scope.launch {
                             prefs.setEnabled(module, enabled)
                             if (module == FeatureModule.GIT_SYNC) {
-                                if (enabled) {
-                                    val config = GitCredentialsStore(applicationContext).load()
-                                    if (config.isConfigured) {
-                                        GitSyncScheduler.schedule(applicationContext, config.intervalMinutes)
-                                    }
+                                if (enabled && gitConfig.isConfigured) {
+                                    GitSyncScheduler.schedule(applicationContext, gitConfig.intervalMinutes)
                                 } else {
                                     GitSyncScheduler.cancel(applicationContext)
                                 }
@@ -49,6 +113,86 @@ class MainActivity : ComponentActivity() {
                     onResetDefaults = {
                         scope.launch { prefs.resetDefaults() }
                     },
+                    onSaveGitConfig = { newConfig ->
+                        credsStore.save(newConfig)
+                        gitConfig = newConfig
+                        syncStatus = if (newConfig.isConfigured) "Saved" else "Not configured"
+                        if (FeatureModule.GIT_SYNC in enabledModules && newConfig.isConfigured) {
+                            GitSyncScheduler.schedule(applicationContext, newConfig.intervalMinutes)
+                        }
+                    },
+                    onSyncNow = { triggerSync() },
+                    onResolveConflict = { choice ->
+                        scope.launch {
+                            isSyncing = true
+                            val result = withContext(Dispatchers.IO) {
+                                syncManager.resolveConflict(gitConfig, choice)
+                            }
+                            isSyncing = false
+                            conflictPaths = emptyList()
+                            syncStatus = when (result) {
+                                is SyncResult.Success -> result.message
+                                is SyncResult.Error -> "Error: ${result.message}"
+                                else -> syncStatus
+                            }
+                            refreshTick++
+                        }
+                    },
+                    onAddTask = {
+                        tasksRepo.addTask(it)
+                        refreshTick++
+                    },
+                    onCompleteTask = {
+                        tasksRepo.completeTask(it)
+                        refreshTick++
+                    },
+                    onDeleteTask = {
+                        tasksRepo.deleteTask(it)
+                        refreshTick++
+                    },
+                    onArchiveCompleted = {
+                        tasksRepo.archiveCompleted()
+                        refreshTick++
+                    },
+                    loadChecklist = { tasksRepo.loadChecklist(it) },
+                    onSaveChecklist = { file, items ->
+                        tasksRepo.saveChecklist(file, items)
+                        refreshTick++
+                    },
+                    onExportChecklist = { file ->
+                        tasksRepo.exportUncheckedToTasks(file)
+                        refreshTick++
+                    },
+                    onAddHabit = {
+                        routineRepo.addHabit(it)
+                        refreshTick++
+                    },
+                    onMarkHabitDone = {
+                        routineRepo.markDone(it)
+                        refreshTick++
+                    },
+                    onMarkHabitSkipped = {
+                        routineRepo.markSkipped(it)
+                        refreshTick++
+                    },
+                    onUndoHabitDone = {
+                        routineRepo.undoFromDone(it)
+                        refreshTick++
+                    },
+                    onUndoHabitSkipped = {
+                        routineRepo.undoFromSkipped(it)
+                        refreshTick++
+                    },
+                    onAddQuickNote = {
+                        notesRepo.addQuickNote(it)
+                        refreshTick++
+                    },
+                    readNote = { notesRepo.readNote(it) },
+                    onSaveNote = { rel, content ->
+                        notesRepo.saveNote(rel, content)
+                        refreshTick++
+                    },
+                    onSearchNotes = { notesRepo.searchNotes(it) },
                 )
             }
         }

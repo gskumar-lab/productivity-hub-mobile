@@ -3,7 +3,9 @@ package com.productivityhub.mobile.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -14,16 +16,21 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -38,6 +45,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.productivityhub.mobile.core.FeatureModule
+import com.productivityhub.mobile.data.ChecklistItem
+import com.productivityhub.mobile.data.NoteEntry
+import com.productivityhub.mobile.data.QuickNoteEntry
+import com.productivityhub.mobile.data.RoutineState
+import com.productivityhub.mobile.data.TodoItem
+import com.productivityhub.mobile.sync.ConflictChoice
+import com.productivityhub.mobile.sync.GitSyncConfig
+import java.io.File
 
 sealed class AppDestination(val label: String, val icon: ImageVector) {
     data object Overview : AppDestination("Overview", Icons.Default.Home)
@@ -49,12 +64,45 @@ sealed class AppDestination(val label: String, val icon: ImageVector) {
     data object Settings : AppDestination("Settings", Icons.Default.Settings)
 }
 
+private enum class QuickCaptureKind(val label: String) {
+    QUICK_NOTE("Quick Note"),
+    TASK("Task"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppShell(
     enabledModules: Set<FeatureModule>,
+    routineState: RoutineState,
+    tasks: List<TodoItem>,
+    checklists: List<File>,
+    quickNotes: List<QuickNoteEntry>,
+    notes: List<NoteEntry>,
+    gitConfig: GitSyncConfig,
+    syncStatus: String,
+    isSyncing: Boolean,
+    conflictPaths: List<String>,
     onToggleModule: (FeatureModule, Boolean) -> Unit,
     onResetDefaults: () -> Unit,
+    onSaveGitConfig: (GitSyncConfig) -> Unit,
+    onSyncNow: () -> Unit,
+    onResolveConflict: (ConflictChoice) -> Unit,
+    onAddTask: (String) -> Unit,
+    onCompleteTask: (Int) -> Unit,
+    onDeleteTask: (Int) -> Unit,
+    onArchiveCompleted: () -> Unit,
+    loadChecklist: (File) -> List<ChecklistItem>,
+    onSaveChecklist: (File, List<ChecklistItem>) -> Unit,
+    onExportChecklist: (File) -> Unit,
+    onAddHabit: (String) -> Unit,
+    onMarkHabitDone: (String) -> Unit,
+    onMarkHabitSkipped: (String) -> Unit,
+    onUndoHabitDone: (String) -> Unit,
+    onUndoHabitSkipped: (String) -> Unit,
+    onAddQuickNote: (String) -> Unit,
+    readNote: (String) -> String,
+    onSaveNote: (String, String) -> Unit,
+    onSearchNotes: (String) -> List<NoteEntry>,
 ) {
     val activeDestinations = remember(enabledModules) {
         buildList {
@@ -70,15 +118,14 @@ fun AppShell(
 
     var current by remember { mutableStateOf<AppDestination>(AppDestination.Overview) }
     var overflowExpanded by remember { mutableStateOf(false) }
+    var showQuickCapture by remember { mutableStateOf(false) }
 
-    // If the currently open destination gets disabled, fall back to Overview.
     LaunchedEffect(activeDestinations) {
         if (current !in activeDestinations) {
             current = AppDestination.Overview
         }
     }
 
-    // Keep bottom bar to at most 5 items (4 primary + More when needed).
     val barDestinations = if (activeDestinations.size <= 5) {
         activeDestinations
     } else {
@@ -90,15 +137,23 @@ fun AppShell(
         activeDestinations.drop(4)
     }
 
-    val canQuickCapture = FeatureModule.NOTES in enabledModules ||
-        FeatureModule.TASKS in enabledModules ||
-        FeatureModule.REMINDERS in enabledModules
+    val captureKinds = remember(enabledModules) {
+        buildList {
+            if (FeatureModule.NOTES in enabledModules) add(QuickCaptureKind.QUICK_NOTE)
+            if (FeatureModule.TASKS in enabledModules) add(QuickCaptureKind.TASK)
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(current.label) },
                 actions = {
+                    if (FeatureModule.GIT_SYNC in enabledModules) {
+                        IconButton(enabled = !isSyncing, onClick = onSyncNow) {
+                            Icon(Icons.Default.Sync, contentDescription = "Sync Now")
+                        }
+                    }
                     if (current != AppDestination.Settings) {
                         IconButton(onClick = { current = AppDestination.Settings }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -108,8 +163,8 @@ fun AppShell(
             )
         },
         floatingActionButton = {
-            if (canQuickCapture && current != AppDestination.Settings) {
-                FloatingActionButton(onClick = { /* Phase 3: Quick Capture sheet */ }) {
+            if (captureKinds.isNotEmpty() && current != AppDestination.Settings) {
+                FloatingActionButton(onClick = { showQuickCapture = true }) {
                     Icon(Icons.Default.Add, contentDescription = "Quick Capture")
                 }
             }
@@ -154,17 +209,119 @@ fun AppShell(
     ) { innerPadding ->
         val contentModifier = Modifier.padding(innerPadding)
         when (current) {
-            AppDestination.Settings -> SettingsModulesScreen(
+            AppDestination.Overview -> OverviewScreen(
                 enabledModules = enabledModules,
+                routineState = routineState,
+                tasks = tasks,
+                quickNotes = quickNotes,
+                syncStatus = syncStatus,
+                isSyncing = isSyncing,
+                onSyncNow = onSyncNow,
+                onNavigate = { current = it },
+                modifier = contentModifier,
+            )
+            AppDestination.Tasks -> TasksScreen(
+                tasks = tasks,
+                checklists = checklists,
+                loadChecklist = loadChecklist,
+                onSaveChecklist = onSaveChecklist,
+                onExportChecklist = onExportChecklist,
+                onAddTask = onAddTask,
+                onCompleteTask = onCompleteTask,
+                onDeleteTask = onDeleteTask,
+                onArchiveCompleted = onArchiveCompleted,
+                modifier = contentModifier,
+            )
+            AppDestination.Routine -> RoutineScreen(
+                state = routineState,
+                timersEnabled = FeatureModule.TIMERS in enabledModules,
+                onAddHabit = onAddHabit,
+                onMarkDone = onMarkHabitDone,
+                onMarkSkipped = onMarkHabitSkipped,
+                onUndoDone = onUndoHabitDone,
+                onUndoSkipped = onUndoHabitSkipped,
+                onStartPomodoro = { current = AppDestination.Timers },
+                modifier = contentModifier,
+            )
+            AppDestination.Notes -> NotesScreen(
+                quickNotes = quickNotes,
+                notes = notes,
+                readNote = readNote,
+                onAddQuickNote = onAddQuickNote,
+                onSaveNote = onSaveNote,
+                onSearch = onSearchNotes,
+                modifier = contentModifier,
+            )
+            AppDestination.Settings -> SettingsScreen(
+                enabledModules = enabledModules,
+                gitConfig = gitConfig,
+                syncStatus = syncStatus,
+                isSyncing = isSyncing,
+                conflictPaths = conflictPaths,
                 onToggleModule = onToggleModule,
                 onResetDefaults = onResetDefaults,
+                onSaveGitConfig = onSaveGitConfig,
+                onSyncNow = onSyncNow,
+                onResolveConflict = onResolveConflict,
                 modifier = contentModifier,
             )
-            else -> ModulePlaceholderScreen(
+            AppDestination.Timers, AppDestination.Reminders -> ModulePlaceholderScreen(
                 title = current.label,
-                enabledModules = enabledModules,
+                subtitle = "Coming in Phase 4 (ForegroundService & AlarmManager)",
                 modifier = contentModifier,
             )
+        }
+    }
+
+    if (showQuickCapture && captureKinds.isNotEmpty()) {
+        var selectedKind by remember(captureKinds) { mutableStateOf(captureKinds.first()) }
+        var text by remember { mutableStateOf("") }
+        ModalBottomSheet(onDismissRequest = { showQuickCapture = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Quick Capture", style = MaterialTheme.typography.titleLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    captureKinds.forEach { kind ->
+                        FilterChip(
+                            selected = selectedKind == kind,
+                            onClick = { selectedKind = kind },
+                            label = { Text(kind.label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    placeholder = {
+                        Text(
+                            if (selectedKind == QuickCaptureKind.QUICK_NOTE) {
+                                "Write a quick note..."
+                            } else {
+                                "(A) Task +project @context due:YYYY-MM-DD"
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    enabled = text.isNotBlank(),
+                    onClick = {
+                        when (selectedKind) {
+                            QuickCaptureKind.QUICK_NOTE -> onAddQuickNote(text)
+                            QuickCaptureKind.TASK -> onAddTask(text)
+                        }
+                        text = ""
+                        showQuickCapture = false
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Save ${selectedKind.label}")
+                }
+            }
         }
     }
 }
@@ -172,7 +329,7 @@ fun AppShell(
 @Composable
 private fun ModulePlaceholderScreen(
     title: String,
-    enabledModules: Set<FeatureModule>,
+    subtitle: String,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -184,7 +341,7 @@ private fun ModulePlaceholderScreen(
     ) {
         Text(text = title, style = MaterialTheme.typography.headlineMedium)
         Text(
-            text = "Enabled modules: ${enabledModules.size}/${FeatureModule.entries.size}",
+            text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
